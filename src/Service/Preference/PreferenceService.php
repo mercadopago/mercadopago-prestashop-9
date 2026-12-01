@@ -128,9 +128,9 @@ class PreferenceService extends AbstractPreferenceService
      *
      * @param \Cart $cart
      */
-    public function snapshotForCart(\Cart $cart, ?array $items = null): array
+    public function snapshotForCart(\Cart $cart, ?array $items = null, int $version = PreferenceSnapshot::VERSION): array
     {
-        return $this->withCartContext($cart, function () use ($cart, $items): array {
+        return $this->withCartContext($cart, function () use ($cart, $items, $version): array {
             $currency = new \Currency((int) $cart->id_currency);
             $conditions = [
                 'discount' => PreferenceSnapshot::money($cart->getOrderTotal(true, \Cart::ONLY_DISCOUNTS), $currency->iso_code),
@@ -141,13 +141,7 @@ class PreferenceService extends AbstractPreferenceService
                 'rules' => [],
             ];
             foreach ($cart->getCartRules(\CartRule::FILTER_ACTION_ALL, false) as $rule) {
-                $conditions['rules'][] = [
-                    'id' => (int) $rule['id_cart_rule'],
-                    'amount' => PreferenceSnapshot::money(
-                        $rule['value_real'] ?? $rule['value'] ?? 0,
-                        $currency->iso_code
-                    ),
-                ];
+                $conditions['rules'][] = PreferenceSnapshot::rule($rule, (string) $currency->iso_code, $version);
             }
 
             return PreferenceSnapshot::create(
@@ -157,7 +151,8 @@ class PreferenceService extends AbstractPreferenceService
                 (int) $cart->id_currency,
                 (string) $currency->iso_code,
                 (float) $cart->getOrderTotal(true, \Cart::BOTH),
-                $conditions
+                $conditions,
+                $version
             );
         });
     }

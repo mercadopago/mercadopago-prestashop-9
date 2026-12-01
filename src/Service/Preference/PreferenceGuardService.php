@@ -229,7 +229,7 @@ class PreferenceGuardService
                 if ($reason === null) {
                     \Cart::resetStaticCache();
                     $cart = new \Cart($cartId);
-                    $current = $this->currentSnapshot($cart);
+                    $current = $this->currentSnapshot($cart, $transaction);
                     $reason = $current['guard_reason'] ?? PreferenceGuardDecision::reason($transaction, $payment, $current);
                 }
                 if ($reason !== null) {
@@ -273,7 +273,7 @@ class PreferenceGuardService
                     $this->transactions->commitCartOrderTransaction();
                     throw new NotificationSkippedException('Preference order requires manual reconciliation', 'preference_guard');
                 }
-                $current = $this->currentSnapshot($cart);
+                $current = $this->currentSnapshot($cart, $transaction);
                 $reason = $current['guard_reason'] ?? PreferenceGuardDecision::reason($transaction, $payment, $current);
                 if ($reason !== null) {
                     $this->storage->review($transaction, $payment, $preferenceId, $reason);
@@ -333,7 +333,7 @@ class PreferenceGuardService
                     $this->transactions->commitCartOrderTransaction();
                     throw new NotificationSkippedException('Preference order requires manual reconciliation', 'preference_guard');
                 }
-                $current = $this->currentSnapshot($cart);
+                $current = $this->currentSnapshot($cart, $transaction);
                 $reason = $current['guard_reason'] ?? PreferenceGuardDecision::reason($transaction, $payment, $current);
                 if ($reason !== null) {
                     $this->storage->review($transaction, $payment, $preferenceId, $reason);
@@ -525,10 +525,16 @@ class PreferenceGuardService
         throw new NotificationSkippedException('Terminal Checkout Pro payment cannot create an order without exact payment-rotation proof', 'preference_guard');
     }
 
-    private function currentSnapshot(\Cart $cart): array
+    private function currentSnapshot(\Cart $cart, array $transaction): array
     {
+        // Recalculate the cart in the format the stored snapshot was written in, so a checkout
+        // opened before an upgrade keeps comparing like with like.
+        $version = PreferenceSnapshot::versionOf($transaction['snapshot_json'] ?? null);
+        if ($version === null) {
+            return ['guard_reason' => 'missing_snapshot'];
+        }
         try {
-            return $this->preferences->withCartContext($cart, function (\Context $context) use ($cart): array {
+            return $this->preferences->withCartContext($cart, function (\Context $context) use ($cart, $version): array {
                 foreach ($cart->getCartRules(\CartRule::FILTER_ACTION_ALL, false) as $entry) {
                     $rule = new \CartRule((int) $entry['id_cart_rule']);
                     if (!$rule->checkValidity($context, true, false)) {
@@ -536,7 +542,7 @@ class PreferenceGuardService
                     }
                 }
 
-                return $this->preferences->snapshotForCart($cart);
+                return $this->preferences->snapshotForCart($cart, null, $version);
             });
         } catch (\DomainException) {
             // A cart total no longer representable by the original payload is a financial mismatch.
