@@ -26,6 +26,78 @@ if (!defined('_PS_VERSION_')) {
 /** Canonical, non-personal financial identity of the exact outbound payload. */
 final class PreferenceSnapshot
 {
+    /** Version 1 identified each cart rule by id; version 2 by its financial content. */
+    public const LEGACY_VERSION = 1;
+    public const VERSION = 2;
+
+    /** Columns a cart rule row must carry to be described by its content (version 2). */
+    private const CONTENT_RULE_KEYS = ['code', 'free_shipping', 'gift_product', 'gift_product_attribute',
+        'partial_use', 'reduction_amount', 'reduction_tax', 'reduction_currency'];
+
+    /** Snapshot version stored in a persisted snapshot, or null when it is not a supported one. */
+    public static function versionOf(mixed $json): ?int
+    {
+        if (!is_string($json) || $json === '') {
+            return null;
+        }
+        try {
+            $data = json_decode($json, true, 32, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return null;
+        }
+        $version = is_array($data) ? ($data['version'] ?? null) : null;
+
+        return in_array($version, [self::LEGACY_VERSION, self::VERSION], true) ? $version : null;
+    }
+
+    /**
+     * Describe one applied cart rule for the snapshot.
+     *
+     * Version 2 keeps what the rule does to the order (code, amount, free shipping, gift) and
+     * leaves out its id: a store process that disables a voucher and associates an identical
+     * copy (same code, same effect) must not block an order whose payment matches the cart.
+     * Version 1 is kept for snapshots persisted before the upgrade.
+     */
+    public static function rule(array $rule, string $currency, int $version = self::VERSION): array
+    {
+        $amount = self::money($rule['value_real'] ?? $rule['value'] ?? 0, $currency);
+        if ($version === self::LEGACY_VERSION) {
+            return ['id' => (int) ($rule['id_cart_rule'] ?? 0), 'amount' => $amount];
+        }
+        if ($version !== self::VERSION) {
+            throw new \DomainException('Unsupported snapshot version');
+        }
+        // A row from Cart::getCartRules() always carries these columns. A missing one would
+        // silently read as '' / false / 0 and let different rules collapse into the same hash,
+        // so an incomplete row is a financial mismatch, never an equal rule.
+        foreach (self::CONTENT_RULE_KEYS as $key) {
+            if (!array_key_exists($key, $rule)) {
+                throw new \DomainException('Incomplete cart rule for the snapshot');
+            }
+        }
+
+        // PrestaShop issues a residual voucher when an amount voucher with partial use is worth
+        // more than it discounts. That is an effect of the order, so the inputs that decide it
+        // are part of the identity, and only when they can matter (amount rule with partial use).
+        // The nominal value is in the voucher's own currency, so it is kept at the precision of the
+        // `reduction_amount` column (6 decimals), never rounded to the cart currency: with a CLP cart,
+        // USD 10.10 and USD 10.40 would otherwise collapse into the same value and leave different
+        // leftovers.
+        $residual = (bool) $rule['partial_use'] && (float) $rule['reduction_amount'] > 0;
+
+        return [
+            'code' => (string) $rule['code'],
+            'amount' => $amount,
+            'free_shipping' => (bool) $rule['free_shipping'],
+            'gift_product' => (int) $rule['gift_product'],
+            'gift_product_attribute' => (int) $rule['gift_product_attribute'],
+            'partial_use' => $residual,
+            'nominal' => number_format($residual ? self::numericAmount($rule['reduction_amount']) : 0.0, 6, '.', ''),
+            'nominal_tax_included' => $residual && (bool) $rule['reduction_tax'],
+            'nominal_currency' => $residual ? (int) $rule['reduction_currency'] : 0,
+        ];
+    }
+
     public static function money(mixed $value, string $currency): string
     {
         $amount = self::numericAmount($value);
@@ -44,8 +116,11 @@ final class PreferenceSnapshot
         return (float) $value;
     }
 
-    public static function create(array $items, array $products, int $shopId, int $currencyId, string $currency, float $cartTotal, array $conditions): array
+    public static function create(array $items, array $products, int $shopId, int $currencyId, string $currency, float $cartTotal, array $conditions, int $version = self::VERSION): array
     {
+        if (!in_array($version, [self::LEGACY_VERSION, self::VERSION], true)) {
+            throw new \DomainException('Unsupported snapshot version');
+        }
         $lines = [];
         $total = 0.0;
         foreach ($items as $item) {
@@ -86,7 +161,7 @@ final class PreferenceSnapshot
         ) {
             throw new \DomainException('Preference payload and cart totals differ');
         }
-        $data = ['version' => 1, 'shop' => $shopId, 'currency_id' => $currencyId, 'currency' => $currency,
+        $data = ['version' => $version, 'shop' => $shopId, 'currency_id' => $currencyId, 'currency' => $currency,
             'items' => $lines, 'products' => $composition, 'conditions' => $conditions];
         $json = json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 

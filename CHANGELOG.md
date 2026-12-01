@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.7] - 2026-11-30
+
+### Fixed
+- Checkout Pro no longer holds an approved payment for manual reconciliation when a store process replaces a cart voucher with an identical copy between the preference and the payment (same code, amount, free-shipping, gift and residual-voucher effect, new id). New preference snapshots describe each cart rule by that content instead of its id; a code or effect change still blocks the order, including a swap that changes the partial-use residual voucher issued with the order (the voucher's nominal value is kept at the precision of its own currency column, not rounded to the cart currency), and a cart rule row missing a column of that contract is held instead of compared as equal. Snapshots stored before the upgrade keep the previous id-based comparison, and an unsupported stored snapshot version is held for reconciliation. (PPSP-2513)
+
+### Security
+- Require Symfony HttpClient 6.4.51 and update the bundled dependency from 6.4.50 to fix CVE-2026-133757, CVE-2026-133758 and CVE-2026-134792. The transitive `symfony/deprecation-contracts`, `symfony/http-client-contracts`, `symfony/service-contracts`, `symfony/polyfill-php80` and `symfony/polyfill-php83` packages move to their latest compatible releases.
+
 ## [5.0.6] - 2026-11-19
 
 ### Added
