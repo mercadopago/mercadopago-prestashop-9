@@ -475,7 +475,7 @@ class AbstractOrderService
                 'id' => (string) $product['id_product'],
                 'title' => $product['name'],
                 'quantity' => $product['quantity'],
-                'unit_price' => $round ? (string) \Tools::ps_round($product_price) : (string) $product_price,
+                'unit_price' => $this->formatUnitPrice($product_price, $round),
                 'picture_url' => $link_image,
                 'category_id' => $categoryId,
                 'description' => strip_tags($product['description_short']),
@@ -495,7 +495,7 @@ class AbstractOrderService
         $items[] = [
             'title' => 'Wrapping',
             'quantity' => 1,
-            'unit_price' => $round ? (string) \Tools::ps_round($wrapping_cost) : (string) $wrapping_cost,
+            'unit_price' => $this->formatUnitPrice($wrapping_cost, $round),
             'category_id' => (string) \Configuration::get('MERCADOPAGO_STORE_CATEGORY'),
             'description' => 'Wrapping service used by store',
         ];
@@ -511,7 +511,7 @@ class AbstractOrderService
         $items[] = [
             'title' => 'Discount',
             'quantity' => 1,
-            'unit_price' => $round ? (string) \Tools::ps_round(-$discounts) : (string) -$discounts,
+            'unit_price' => $this->formatUnitPrice(-$discounts, $round),
             'category_id' => (string) \Configuration::get('MERCADOPAGO_STORE_CATEGORY'),
             'description' => 'Discount provided by store',
         ];
@@ -527,10 +527,30 @@ class AbstractOrderService
         $items[] = [
             'title' => 'Shipping',
             'quantity' => 1,
-            'unit_price' => $round ? (string) \Tools::ps_round($shipping_cost) : (string) $shipping_cost,
+            'unit_price' => $this->formatUnitPrice($shipping_cost, $round),
             'category_id' => (string) \Configuration::get('MERCADOPAGO_STORE_CATEGORY'),
             'description' => 'Shipping service used by store',
         ];
+    }
+
+    /**
+     * Mercado Pago charges every unit_price rounded to 2 decimals. With catalog
+     * price rules, PrestaShop unit prices can carry 4-6 decimals (e.g. 75854.7972).
+     * Sent unrounded, Mercado Pago charges 3 x 75854.80 = 227564.40 while the cart
+     * total is 227564.39, and addPriceDifferenceItem() does not detect the gap
+     * because it sums the unrounded prices. Rounding here lets the "Difference"
+     * item compensate, so the charged amount matches the cart total.
+     *
+     * @param float|int|string $amount
+     * @param bool $round true for currencies without decimals
+     *
+     * @return string
+     */
+    private function formatUnitPrice($amount, $round)
+    {
+        return $round
+            ? (string) \Tools::ps_round((float) $amount)
+            : (string) \Tools::ps_round((float) $amount, 2);
     }
 
     private function addPriceDifferenceItem(&$items, $cart, $round)
